@@ -1,0 +1,7 @@
+<resources>
+    <color name="fondo">#121316</color>
+    <color name="tarjeta">#1F2125</color>
+    <color name="texto">#ECEDEF</color>
+    <color name="suave">#969CA8</color>
+    <color name="acento">#8AB8F5</color>
+</resources>
