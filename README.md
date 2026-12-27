@@ -1,14 +1,18 @@
-# Maps Rápido
+# fastMaps
 
 App Android que saca las coordenadas de un link de Google Maps en menos de un segundo y abre el destino en Waze, TomTom, Google Maps u otra app.
 
-[⬇ Descargar APK](https://github.com/yagoEstudios/mapsRapido/releases)
+[⬇ Descargar APK](https://github.com/yagoEstudios/fastMaps/releases)
 
 ## Uso
 
-En Google Maps: **Compartir → Maps Rápido**. También se puede pegar el link en la app.
+En Google Maps: **Compartir → fastMaps**. También se puede pegar el link en la app.
 
 Si está instalada la app Velocímetro flotante, Waze se abre con sus burbujas de velocidad y límite.
+
+## Web (iPhone y ordenador)
+
+**https://yagoestudios.github.io/fastMaps/**: copia el link en Google Maps y pulsa **Pegar y buscar**. Está en `docs/`; los links cortos los expande un Worker gratuito de Cloudflare, porque el navegador no puede leer su redirección.
 
 ## Cómo funciona
 

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fastMaps</title>
+<meta name="description" content="Pega un link de Google Maps y ábrelo en Waze, TomTom o Apple Maps">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="icon.svg">
+<style>
+:root { color-scheme: light dark; --fondo: #F5F6F8; --tarjeta: #FFF; --texto: #1B1D21; --suave: #737985; --acento: #1565C0; --sobre: #FFF }
+@media (prefers-color-scheme: dark) { :root { --fondo: #121316; --tarjeta: #1F2125; --texto: #ECEDEF; --suave: #969CA8; --acento: #8AB8F5; --sobre: #121316 } }
+* { box-sizing: border-box }
+body { margin: 0 auto; max-width: 480px; padding: 24px 20px; background: var(--fondo); color: var(--texto); font: 17px/1.4 system-ui, sans-serif }
+[hidden] { display: none !important }
+h1 { font-size: 22px; margin: 0 0 16px }
+button, input, a.fila { display: block; width: 100%; margin-top: 10px; padding: 16px; border: 0; border-radius: 16px; background: var(--tarjeta); color: var(--texto); font: inherit; text-align: left; text-decoration: none }
+button { cursor: pointer }
+#pegar { background: var(--acento); color: var(--sobre); font-weight: 600; font-size: 19px; padding: 20px; text-align: center }
+#estado { margin: 28px 0 0; font-size: 22px; font-weight: 700; text-align: center }
+#sitio { margin: 6px 0 16px; text-align: center; overflow-wrap: anywhere }
+footer { margin-top: 32px; font-size: 13px; color: var(--suave) }
+</style>
+</head>
+<body>
+<h1>fastMaps</h1>
+<button id="pegar">Pegar y buscar</button>
+<form id="form"><input id="link" aria-label="Link de Google Maps" placeholder="O pega aquí un link de Google Maps" autocomplete="off" autocapitalize="off" enterkeyhint="search"></form>
+
+<div aria-live="polite"><p id="estado"></p><p id="sitio"></p></div>
+<div id="apps" hidden>
+  <a class="fila" id="waze">Waze</a>
+  <a class="fila" id="tomtom">TomTom GO</a>
+  <a class="fila" id="google">Google Maps</a>
+  <a class="fila" id="apple">Apple Maps</a>
+  <button id="copiar">Copiar coordenadas</button>
+</div>
+<footer>Los links cortos se expanden con un servicio propio en Cloudflare, y las coordenadas las da Google Maps. Esta página no guarda nada.</footer>
+
+<script>
+const WORKER = 'https://maps.yago-clerigo-grok.workers.dev/?url=';
+const EMBED = 'https://www.google.com/maps/embed?hl=es&pb=!1m3!3m2!1m1!1s';
+const $ = id => document.getElementById(id);
+const N = '(-?\\d{1,3}\\.\\d+)', SEP = ',[\\s+]*';
+let request = 0, coords = '';
+
+// Misma lógica que Resolver.java, sin los métodos de backup.
+async function resolve(text) {
+  const link = text.match(/https?:\/\/\S+/);
+  if (!link) return pair(text.match(new RegExp(N + SEP + N)));
+  let raw = link[0];
+  if (/^(maps\.app\.goo\.gl|goo\.gl)$/.test(new URL(raw).hostname)) {
+    const r = await fetch(WORKER + encodeURIComponent(raw));
+    raw = (await r.json()).url || raw;
+  }
+  let url = raw;
+  try { url = decodeURIComponent(raw); } catch {}
+
+  if (url.includes('/dir/')) { // en una ruta interesa el destino: el último punto
+    const stops = raw.split('/dir/')[1].split(/\/@|\/data|\/am=|\?/)[0].split('/').filter(Boolean).length;
+    const points = [...url.matchAll(new RegExp('!1d' + N + '!2d' + N, 'g'))]; // lon, lat
+    // Si a algún punto le faltan las coordenadas no sabemos cuál es el destino: mejor fallar.
+    if (points.length && points.length === stops) {
+      const last = points[points.length - 1];
+      return { lat: +last[2], lon: +last[1] };
+    }
+    return pair(url.match(new RegExp('/' + N + SEP + N + '/?(?=/@|/data|\\?|$)')));
+  }
+  const written = pair(url.match(new RegExp('(?:[?&](?:q|ll|query|destination)=|/(?:search|place)/)' + N + SEP + N)));
+  if (written) return written;
+
+  const id = url.match(/(?:!1s|ftid=)(0x[0-9a-f]+:0x[0-9a-f]+)/);
+  if (!id) return null;
+  const html = await (await fetch(EMBED + id[1], { credentials: 'omit' })).text();
+  // ["0x..:0x..","nombre, dirección",[lat,lon]]
+  const m = html.match(new RegExp('"0x[0-9a-f]+:0x[0-9a-f]+",("(?:[^"\\\\]|\\\\.)*"),\\[' + N + ',' + N + '\\]'));
+  return m && { lat: +m[2], lon: +m[3], label: JSON.parse(m[1]) };
+}
+
+function pair(m) {
+  return m && { lat: +m[1], lon: +m[2] };
+}
+
+async function search(text) {
+  const id = ++request;
+  $('link').value = text.trim().replace(/\s+/g, ' ');
+  $('apps').hidden = true;
+  $('sitio').textContent = '';
+  $('estado').textContent = 'Buscando…';
+  let point = null, error = 'No se encontraron coordenadas';
+  try {
+    point = await resolve(text);
+  } catch {
+    error = 'No se pudo leer el link. Revisa la conexión.';
+  }
+  if (id !== request) return; // ya hay otra búsqueda en marcha
+  if (!point) {
+    $('estado').textContent = error;
+    return;
+  }
+  coords = point.lat.toFixed(7) + ',' + point.lon.toFixed(7);
+  $('estado').textContent = coords;
+  $('sitio').textContent = point.label || '';
+  $('waze').href = 'https://waze.com/ul?navigate=yes&ll=' + coords;
+  $('google').href = 'https://www.google.com/maps/dir/?api=1&destination=' + coords;
+  $('apple').href = 'https://maps.apple.com/?daddr=' + coords;
+  $('tomtom').href = /Android/.test(navigator.userAgent)
+    ? 'intent:q=' + coords + '#Intent;scheme=google.navigation;package=com.tomtom.gplay.navapp;end'
+    : 'tomtomgo://x-callback-url/navigate?destination=' + coords;
+  $('apps').hidden = false;
+}
+
+$('pegar').onclick = async () => {
+  let text;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch {
+    $('estado').textContent = 'No se pudo leer el portapapeles. Pégalo en el recuadro.';
+    $('link').focus();
+    return;
+  }
+  if (text.trim()) search(text);
+  else $('estado').textContent = 'El portapapeles está vacío';
+};
+$('form').onsubmit = e => {
+  e.preventDefault();
+  if ($('link').value.trim()) search($('link').value);
+};
+$('link').onpaste = e => {
+  e.preventDefault();
+  search(e.clipboardData.getData('text'));
+};
+// Por si TomTom no acepta el destino, queda copiado para pegarlo en su buscador.
+$('tomtom').onclick = () => { navigator.clipboard.writeText(coords).catch(() => {}); };
+$('copiar').onclick = async () => {
+  await navigator.clipboard.writeText(coords);
+  $('copiar').textContent = 'Copiado';
+  setTimeout(() => $('copiar').textContent = 'Copiar coordenadas', 1500);
+};
+</script>
+</body>
+</html>
