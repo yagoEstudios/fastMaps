@@ -8,7 +8,7 @@ App Android que saca las coordenadas de un link de Google Maps en menos de un se
 
 En Google Maps: **Compartir → fastMaps**. También se puede pegar el link en la app.
 
-Si está instalada la app Velocímetro flotante, Waze se abre con sus burbujas de velocidad y límite.
+Si está instalada la app bubbleSpeed, Waze se abre con sus burbujas de velocidad y límite.
 
 ## Web (iPhone y ordenador)
 

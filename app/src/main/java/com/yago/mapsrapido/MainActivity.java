@@ -189,7 +189,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Abre Waze a traves del Velocimetro flotante, que pone sus burbujas; si no esta instalado, Waze directo. */
+    /** Abre Waze a traves de bubbleSpeed, que pone sus burbujas; si no esta instalado, Waze directo. */
     private void openWaze() {
         String uri = "https://waze.com/ul?navigate=yes&ll=" + coords();
         try {
