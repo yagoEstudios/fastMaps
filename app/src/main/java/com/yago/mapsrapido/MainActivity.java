@@ -5,9 +5,12 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.location.Address;
+import android.location.Geocoder;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -16,10 +19,12 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -30,7 +35,8 @@ public class MainActivity extends Activity {
 
     private LinearLayout root, actions;
     private EditText input;
-    private TextView status, time;
+    private TextView status, place, time;
+    private Switch backup;
     private double[] point;
     private int request;
 
@@ -56,6 +62,15 @@ public class MainActivity extends Activity {
         root.addView(input);
         row(root, "Buscar", getDrawable(R.drawable.buscar), () -> resolve(input.getText().toString()));
 
+        SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        backup = new Switch(this);
+        backup.setText("Usar métodos de backup");
+        backup.setTextColor(getColor(R.color.suave));
+        backup.setPadding(dp(16), dp(16), dp(16), 0);
+        backup.setChecked(prefs.getBoolean("backup", false));
+        backup.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("backup", on).apply());
+        root.addView(backup);
+
         status = new TextView(this);
         status.setTextSize(22);
         status.setTypeface(Typeface.DEFAULT_BOLD);
@@ -65,8 +80,17 @@ public class MainActivity extends Activity {
         status.setPadding(0, dp(28), 0, 0);
         root.addView(status);
 
+        place = new TextView(this);
+        place.setTextSize(16);
+        place.setTextColor(getColor(R.color.texto));
+        place.setTextIsSelectable(true);
+        place.setGravity(Gravity.CENTER);
+        place.setPadding(0, dp(6), 0, 0);
+        root.addView(place);
+
         time = new TextView(this);
         time.setTextColor(getColor(R.color.suave));
+        time.setTextIsSelectable(true);
         time.setGravity(Gravity.CENTER);
         time.setPadding(0, dp(4), 0, dp(12));
         root.addView(time);
@@ -75,7 +99,7 @@ public class MainActivity extends Activity {
         actions.setOrientation(LinearLayout.VERTICAL);
         actions.setVisibility(View.GONE);
         root.addView(actions);
-        app("Waze", WAZE, () -> open("https://waze.com/ul?navigate=yes&ll=" + coords(), WAZE));
+        app("Waze", WAZE, this::openWaze);
         app("TomTom", TOMTOM, () -> openTomTom(TOMTOM));
         app("TomTom GO", TOMTOM_GO, () -> openTomTom(TOMTOM_GO));
         app("Google Maps", GMAPS, () -> open("google.navigation:q=" + coords(), GMAPS));
@@ -99,29 +123,53 @@ public class MainActivity extends Activity {
 
     private void resolve(String text) {
         int id = ++request;
+        boolean useBackup = backup.isChecked();
         long start = SystemClock.elapsedRealtime();
         actions.setVisibility(View.GONE);
         status.setText("Buscando…");
+        place.setText("");
         time.setText("");
         new Thread(() -> {
             double[] result = null;
             String error = "No se encontraron coordenadas";
             try {
-                result = Resolver.resolve(text);
+                result = Resolver.resolve(text, useBackup);
             } catch (IOException | RuntimeException e) {
                 error = "Error: " + e.getMessage();
             }
             double[] c = result;
             String msg = error;
+            String detail = Resolver.lastUrl;
+            String label = Resolver.label;
             long ms = SystemClock.elapsedRealtime() - start;
             runOnUiThread(() -> {
                 if (id != request) return; // ya hay otra busqueda en marcha
                 point = c;
                 status.setText(c == null ? msg : coords());
-                time.setText(c == null ? "" : ms + " ms");
+                place.setText(c == null ? "" : label);
+                time.setText(c == null ? detail : ms + " ms");
                 actions.setVisibility(c == null ? View.GONE : View.VISIBLE);
             });
+            // Las coordenadas ya se ven; si falta el codigo postal, se añade cuando llegue.
+            if (c == null || label.matches(".*\\b\\d{5}\\b.*")) return;
+            String area = postalArea(c);
+            if (area.isEmpty()) return;
+            runOnUiThread(() -> {
+                if (id == request) place.setText(label.isEmpty() ? area : label + "\n" + area);
+            });
         }).start();
+    }
+
+    /** "28013 Madrid" para ese punto, o "" si Android no lo sabe. */
+    private String postalArea(double[] c) {
+        try {
+            List<Address> found = new Geocoder(this).getFromLocation(c[0], c[1], 1);
+            if (found == null || found.isEmpty() || found.get(0).getPostalCode() == null) return "";
+            String town = found.get(0).getLocality();
+            return found.get(0).getPostalCode() + (town == null ? "" : " " + town);
+        } catch (IOException e) {
+            return "";
+        }
     }
 
     private String coords() {
@@ -138,6 +186,17 @@ public class MainActivity extends Activity {
             startActivity(intent);
         } catch (ActivityNotFoundException e) {
             toast("App no instalada");
+        }
+    }
+
+    /** Abre Waze a traves del Velocimetro flotante, que pone sus burbujas; si no esta instalado, Waze directo. */
+    private void openWaze() {
+        String uri = "https://waze.com/ul?navigate=yes&ll=" + coords();
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                    .setClassName("com.speed.flotante", "com.speed.flotante.WazeActivity"));
+        } catch (ActivityNotFoundException e) {
+            open(uri, WAZE);
         }
     }
 

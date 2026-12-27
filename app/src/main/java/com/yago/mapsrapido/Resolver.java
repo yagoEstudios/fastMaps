@@ -13,31 +13,42 @@ import java.util.regex.Pattern;
 /** Texto o link de Google Maps -> {lat, lon}, sin cargar nunca la pagina de Maps. */
 class Resolver {
     private static final String N = "(-?\\d{1,3}\\.\\d+)";
+    private static final String MAP = "https://www.google.com/maps/embed?hl=es&pb=";
     private static final String SEP = ",[\\s+]*";
     private static final Pattern LINK = Pattern.compile("https?://\\S+");
     private static final Pattern PLAIN = Pattern.compile(N + SEP + N);
     private static final Pattern PIN = Pattern.compile("!3d" + N + "!4d" + N);
     private static final Pattern PARAM =
             Pattern.compile("(?:[?&](?:q|ll|query|destination)=|/(?:search|place)/)" + N + SEP + N);
-    private static final Pattern VIEW = Pattern.compile("@" + N + "," + N);
     private static final Pattern ROUTE_DATA = Pattern.compile("!1d" + N + "!2d" + N); // lon, lat
-    private static final Pattern ROUTE_PATH = Pattern.compile("/" + N + SEP + N + "(?=/|\\?|$)");
-    private static final Pattern FTID = Pattern.compile("0x[0-9a-f]+:0x[0-9a-f]+");
+    private static final Pattern ROUTE_PATH = Pattern.compile("/" + N + SEP + N + "/?(?=/@|/data|\\?|$)"); // solo si es el ultimo punto
+    private static final Pattern FTID = Pattern.compile("(?:!1s|ftid=)(0x[0-9a-f]+:0x[0-9a-f]+)");
     private static final Pattern NAME = Pattern.compile("[?&]q=([^&]+)|/place/([^/?]+)");
     // ["0x..:0x..","nombre, direccion",[lat,lon]]
     private static final Pattern EMBED = Pattern.compile(
-            "\"0x[0-9a-f]+:0x[0-9a-f]+\",\"(?:[^\"\\\\]|\\\\.)*+\",\\[" + N + "," + N + "\\]");
+            "\"0x[0-9a-f]+:0x[0-9a-f]+\",\"((?:[^\"\\\\]|\\\\.)*+)\",\\[" + N + "," + N + "\\]");
 
-    static double[] resolve(String text) throws IOException {
+    /** Ultima URL visitada, para poder ver por que ha fallado un link. */
+    static volatile String lastUrl = "";
+
+    /** "nombre, direccion" del ultimo sitio, si Google lo ha dado. */
+    static volatile String label = "";
+
+    /** Con backup=false solo valen las coordenadas escritas en el link y el ID del sitio. */
+    static double[] resolve(String text, boolean backup) throws IOException {
+        lastUrl = "";
+        label = "";
         Matcher link = LINK.matcher(text);
         if (!link.find()) return first(PLAIN, text);
         String url = link.group();
         for (int i = 0; i < 6; i++) {
-            double[] c = fromUrl(url);
+            lastUrl = url;
+            double[] c = fromUrl(url, backup);
             if (c != null) return c;
             HttpURLConnection con = open(url);
             String next = con.getHeaderField("Location");
             if (next == null) {
+                lastUrl = con.getResponseCode() + " " + url;
                 con.disconnect();
                 return null;
             }
@@ -47,7 +58,7 @@ class Resolver {
         return null;
     }
 
-    private static double[] fromUrl(String raw) throws IOException {
+    private static double[] fromUrl(String raw, boolean backup) throws IOException {
         String url;
         try {
             url = URLDecoder.decode(raw, "UTF-8");
@@ -55,23 +66,44 @@ class Resolver {
             url = raw;
         }
         if (url.contains("/dir/")) { // en una ruta interesa el destino: el ultimo punto
-            double[] c = last(ROUTE_DATA, url);
-            return c != null ? new double[]{c[1], c[0]} : last(ROUTE_PATH, url);
+            // Si a algun punto le faltan las coordenadas no sabemos cual es el destino: mejor fallar.
+            int stops = 0, pairs = 0;
+            for (String stop : raw.split("/dir/", 2)[1].split("/@|/data|/am=|\\?")[0].split("/")) {
+                if (!stop.isEmpty()) stops++;
+            }
+            for (Matcher m = ROUTE_DATA.matcher(url); m.find(); ) pairs++;
+            if (pairs > 0 && pairs == stops) {
+                double[] c = last(ROUTE_DATA, url);
+                return new double[]{c[1], c[0]};
+            }
+            return first(ROUTE_PATH, url);
         }
-        double[] c = first(PIN, url);
-        if (c == null) c = first(PARAM, url);
+        double[] c = first(PARAM, url);
         if (c != null) return c;
 
-        // Link de movil: solo trae el ID del lugar. El mapa embebido pesa ~3 KB.
+        // El ID da el punto actual de Google; el pin del link puede ser antiguo, asi que
+        // solo se usa si el ID no responde. El mapa embebido pesa ~3 KB.
         Matcher id = FTID.matcher(url);
+        if (!id.find()) return backup ? first(PIN, url) : null;
+        c = embed(body(open(MAP + "!1m3!3m2!1m1!1s" + id.group(1))));
+        if (c != null || !backup) return c;
+        c = first(PIN, url);
+        // Hay IDs que Google no resuelve por si solos: se busca por nombre, pero
+        // solo vale si el resultado es el mismo ID. Mejor fallar que dar otro sitio.
         Matcher name = NAME.matcher(raw);
-        if (id.find()) {
-            c = first(EMBED, body(open("https://www.google.com/maps/embed?pb=!1m3!3m2!1m1!1s" + id.group())));
-        } else if (name.find()) {
+        if (c == null && name.find()) {
             String q = URLDecoder.decode(name.group(1) != null ? name.group(1) : name.group(2), "UTF-8");
-            c = first(EMBED, body(open("https://www.google.com/maps/embed?pb=!1m2!2m1!1s" + URLEncoder.encode(q, "UTF-8"))));
+            String found = body(open(MAP + "!1m2!2m1!1s" + URLEncoder.encode(q, "UTF-8")));
+            if (found.contains("[\"" + id.group(1) + "\",")) c = embed(found);
         }
-        return c != null ? c : first(VIEW, url);
+        return c;
+    }
+
+    private static double[] embed(String html) {
+        Matcher m = EMBED.matcher(html);
+        if (!m.find()) return null;
+        label = m.group(1).replace("\\u0026", "&").replace("\\\"", "\"");
+        return new double[]{Double.parseDouble(m.group(2)), Double.parseDouble(m.group(3))};
     }
 
     /** Abre la conexion con Google por adelantado, mientras se expande el link corto. */
